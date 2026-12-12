@@ -36,6 +36,7 @@ type deployment struct {
 	Phase          string
 	Created        time.Time
 	RunID          int64
+	FirstMissingAt time.Time
 	Started, Ended time.Time
 	Progress       string
 	Result         string

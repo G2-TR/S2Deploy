@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/larksuite/oapi-sdk-go/v3/event/dispatcher/callback"
 )
@@ -223,6 +225,102 @@ func TestUncertainDispatchRecoversExactRun(t *testing.T) {
 	d := record(t, s.store, "id81")
 	if d.RunID != 801 || d.Result != "success" || d.Phase != "done" || posts.Load() != 1 {
 		t.Fatalf("incorrect association %+v, posts=%d", d, posts.Load())
+	}
+}
+
+func TestDNSFailureReleasesBeforeNotification(t *testing.T) {
+	db := testStore(t, filepath.Join(t.TempDir(), "state.db"))
+	defer db.db.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.DNSError{Name: "api.github.com", Err: "server misbehaving"}
+		},
+	}}
+	s := &service{store: db, cards: &fakeCards{}, github: gitHub{"https://api.github.com", "test", client}}
+	requireOK(t, s.request("click", "first", "g2-chis"))
+	err := s.process(t.Context(), record(t, db, "first"))
+	if !errors.Is(err, errDispatchDNS) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	d := record(t, db, "first")
+	if d.Result != errDispatchDNS.Error() || !d.ResultSent || d.Phase != "done" {
+		t.Fatalf("unexpected state: %+v", d)
+	}
+	requireOK(t, s.request("retry", "second", "g2-chis"))
+}
+
+func TestMissingRunNeedsTwoCompleteLookupsAcrossRestart(t *testing.T) {
+	filename := filepath.Join(t.TempDir(), "state.db")
+	var posts atomic.Int32
+	var mode atomic.Int32
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			posts.Add(1)
+			w.WriteHeader(502)
+			return
+		}
+		switch mode.Load() {
+		case 1:
+			w.WriteHeader(503)
+		case 2:
+			fmt.Fprint(w, `{"total_count":1,"workflow_runs":[]}`)
+		case 3:
+			fmt.Fprint(w, `{}`)
+		default:
+			fmt.Fprint(w, `{"total_count":1,"workflow_runs":[{"id":81,"display_title":"manual"}]}`)
+		}
+	}))
+	defer gh.Close()
+	s := &service{store: testStore(t, filename), github: gitHub{gh.URL, "test", gh.Client()}, cards: &fakeCards{}}
+	defer func() { s.db.Close() }()
+	requireOK(t, s.request("click", "first", "g2-chis"))
+	process := func() error { return s.process(t.Context(), record(t, s.store, "first")) }
+	if process() == nil {
+		t.Fatal("expected uncertain dispatch")
+	}
+	requireOK(t, process())
+	first := record(t, s.store, "first").FirstMissingAt
+	if first.IsZero() {
+		t.Fatal("missing first lookup timestamp")
+	}
+	requireOK(t, process())
+	if !errors.Is(s.request("early", "other", "g2-chis"), busy) {
+		t.Fatal("released before grace period")
+	}
+	requireOK(t, s.change("first", func(d *deployment) error {
+		d.FirstMissingAt = first.Add(-missingRunGrace)
+		return nil
+	}))
+	requireOK(t, s.db.Close())
+	s.store = testStore(t, filename)
+	for _, bad := range []int32{1, 2, 3} {
+		mode.Store(bad)
+		if process() == nil || record(t, s.store, "first").Result != "" {
+			t.Fatalf("lookup %d should not release the target", bad)
+		}
+	}
+	mode.Store(0)
+	requireOK(t, process())
+	d := record(t, s.store, "first")
+	if d.Result == "" || !d.ResultSent || d.Phase != "done" || posts.Load() != 1 {
+		t.Fatalf("unexpected result %+v, dispatches=%d", d, posts.Load())
+	}
+	requireOK(t, s.request("retry", "second", "g2-chis"))
+}
+
+func TestWebhookWinsAgainstStaleMissingRun(t *testing.T) {
+	db := testStore(t, filepath.Join(t.TempDir(), "state.db"))
+	defer db.db.Close()
+	requireOK(t, db.request("click", "first", "g2-chis"))
+	requireOK(t, db.change("first", func(d *deployment) error {
+		d.Phase = "dispatched"
+		d.FirstMissingAt = time.Now().Add(-time.Hour)
+		return nil
+	}))
+	requireOK(t, db.observe("first", run{ID: 42, Title: "deploy-first", Path: "build-chis.yml", Status: "queued"}))
+	requireOK(t, db.missingRun("first", time.Now()))
+	if !errors.Is(db.request("retry", "second", "g2-chis"), busy) {
+		t.Fatal("released a queued run")
 	}
 }
 

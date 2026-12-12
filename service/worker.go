@@ -54,6 +54,23 @@ func (s *service) work(ctx context.Context) {
 	}
 }
 
+const missingRunGrace = 2 * time.Minute
+
+// Recheck inside the write transaction: a webhook may have arrived during lookup.
+func (s *store) missingRun(id string, now time.Time) error {
+	return s.change(id, func(d *deployment) error {
+		if d.Phase != "dispatched" || d.RunID != 0 || d.Result != "" {
+			return nil
+		}
+		if d.FirstMissingAt.IsZero() {
+			d.FirstMissingAt = now
+		} else if now.Sub(d.FirstMissingAt) >= missingRunGrace {
+			d.Result = "多次查询未找到对应的 GitHub 任务，已解除占用，可重新部署"
+		}
+		return nil
+	})
+}
+
 func (s *service) process(ctx context.Context, d deployment) error {
 	t := targets[d.Target]
 	if d.Phase == "queued" {
@@ -64,13 +81,23 @@ func (s *service) process(ctx context.Context, d deployment) error {
 		id, e := s.github.dispatch(ctx, d)
 		if e != nil {
 			var status apiError
-			if errors.As(e, &status) && status >= 400 && status < 500 && status != 408 {
-				return s.change(d.ID, func(v *deployment) error {
-					if v.RunID == 0 {
-						v.Result = e.Error()
+			var reason string
+			switch {
+			case errors.Is(e, errDispatchDNS):
+				reason = errDispatchDNS.Error()
+			case errors.As(e, &status) && status >= 400 && status < 500 && status != 408:
+				reason = e.Error()
+			}
+			if reason != "" {
+				err := s.change(d.ID, func(v *deployment) error {
+					if v.Phase == "dispatched" && v.RunID == 0 && v.Result == "" {
+						v.Result = reason
 					}
 					return nil
 				})
+				if err != nil {
+					return errors.Join(e, err)
+				}
 			}
 			return errors.Join(e, s.deliver(ctx, d.ID, t))
 		}
@@ -91,6 +118,14 @@ func (s *service) process(ctx context.Context, d deployment) error {
 	if d.Result == "" {
 		r, e := s.github.lookup(ctx, d)
 		pollErr = e
+		if e == nil && r.ID == 0 && d.RunID == 0 {
+			now := time.Now().UTC()
+			if d.FirstMissingAt.IsZero() || now.Sub(d.FirstMissingAt) >= missingRunGrace {
+				if err := s.missingRun(d.ID, now); err != nil {
+					return err
+				}
+			}
+		}
 		if e == nil && r.ID != 0 {
 			if e = s.observe(d.ID, r); e != nil {
 				return e

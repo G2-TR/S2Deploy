@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -63,11 +66,22 @@ func (g gitHub) api(ctx context.Context, method, route string, payload any, out 
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
+var errDispatchDNS = errors.New("GitHub 域名解析失败，部署请求未发出，可重新部署")
+
 func (g gitHub) dispatch(ctx context.Context, d deployment) (int64, error) {
 	var r struct {
 		ID int64 `json:"workflow_run_id"`
 	}
+	// A DNS failure after a connection (e.g. during a redirect) is ambiguous.
+	var connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
 	e := g.api(ctx, "POST", "/actions/workflows/"+targets[d.Target].File+"/dispatches", map[string]any{"ref": "main", "inputs": map[string]string{"deployment_id": d.ID}}, &r)
+	var dns *net.DNSError
+	if !connected.Load() && errors.As(e, &dns) {
+		return 0, errors.Join(errDispatchDNS, e)
+	}
 	return r.ID, e
 }
 
@@ -90,20 +104,30 @@ func (g gitHub) lookup(ctx context.Context, d deployment) (run, error) {
 		return g.firstAttempt(ctx, r)
 	}
 	query := url.Values{"event": {"workflow_dispatch"}, "branch": {"main"}, "created": {">=" + d.Created.Add(-time.Minute).UTC().Format("2006-01-02T15:04:05Z")}, "per_page": {"100"}}
+	seen := 0
 	for page := 1; ; page++ {
 		var r struct {
-			Runs []run `json:"workflow_runs"`
+			Runs  []run `json:"workflow_runs"`
+			Total *int  `json:"total_count"`
 		}
 		route := fmt.Sprintf("/actions/workflows/%s/runs?%s&page=%d", targets[d.Target].File, query.Encode(), page)
 		if e := g.api(ctx, "GET", route, nil, &r); e != nil {
 			return run{}, e
 		}
 		for _, v := range r.Runs {
+			if v.ID <= 0 || v.Title == "" {
+				return run{}, errors.New("incomplete GitHub workflow run")
+			}
 			if v.Title == "deploy-"+d.ID {
 				return g.firstAttempt(ctx, v)
 			}
 		}
-		if len(r.Runs) < 100 {
+		// A partial response is never evidence that the dispatch was lost.
+		seen += len(r.Runs)
+		if r.Runs == nil || r.Total == nil || seen > *r.Total || (len(r.Runs) < 100 && seen < *r.Total) {
+			return run{}, errors.New("incomplete GitHub workflow run list")
+		}
+		if seen == *r.Total {
 			return run{}, nil
 		}
 	}
