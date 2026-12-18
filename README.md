@@ -7,13 +7,15 @@
 | 飞书目标 | GitHub 手动入口 | 默认源码分支 |
 | --- | --- | --- |
 | Work 前端 81、演示、90 | `build.yml`、`build-demo.yml`、`build-work.yml` | `master` |
-| G2 CHIS、WORK、TRNG、PLAT、CALL、JZXT | `build-chis.yml`、`build-g2work.yml`、`build-g2trng.yml`、`build-g2plat.yml`、`build-g2call.yml`、`build-g2jzxt.yml` | `prod-merge` |
+| G2 CHIS、WORK、TRNG、PLAT、CALL、JZXT、QWXT | `build-chis.yml`、`build-g2work.yml`、`build-g2trng.yml`、`build-g2plat.yml`、`build-g2call.yml`、`build-g2jzxt.yml`、`build-g2qwxt.yml` | `prod-merge` |
 
-九个入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。服务器端的目录、备份、解包或 Supervisor 重启及原有验收步骤沿用历史流程。
+上述入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。服务器端的目录、备份、解包或 Supervisor 重启及原有验收步骤沿用历史流程。
 
 ## 配置和启动
 
-服务镜像为 `ghcr.io/g2-tr/s2deploy`，仅发布 `linux/arm64`，适用于 M 系列 Mac 上的 Docker。推送 `v*` 版本标签会发布版本号、`latest` 和 `sha-<完整提交号>` 三个镜像标签。也可以在 GitHub Actions 的 **Publish deploy service image** 工作流选择 `main` 手动发布 `latest` 和对应提交的镜像。
+G2 后端工作流默认编译 `linux/amd64` 可执行文件。G2Qwxt 部署到 `/storage/sites/G2/G2Qwxt`，由 Supervisor 的 `QWXT:` 进程组管理。
+
+部署服务镜像为 `ghcr.io/g2-tr/s2deploy`，仅发布 `linux/arm64`，适用于 M 系列 Mac 上的 Docker。推送 `v*` 版本标签会发布版本号、`latest` 和 `sha-<完整提交号>` 三个镜像标签。也可以在 GitHub Actions 的 **Publish deploy service image** 工作流选择 `main` 手动发布 `latest` 和对应提交的镜像。
 
 在服务器上选一个固定目录保存 Compose 文件和凭据。以下命令用于首次安装，假设 Docker 与 Nginx 在同一台宿主机。
 
@@ -53,7 +55,7 @@ docker compose logs --tail=80 deploy-service
 
 ## 从 blog-go 切换
 
-1. 先发布本仓库的 9 个工作流入口和 2 个共用工作流到 GitHub 默认分支 `main`。旧服务仍可以使用空 inputs 调用它们。
+1. 先发布本仓库的工作流入口和共用工作流到 GitHub 默认分支 `main`。旧服务仍可以使用空 inputs 调用它们。
 2. 配好新服务的环境、GitLab token 和 GitHub 签名密钥。先拉取服务镜像。选在历史部署和卡片收尾均已结束时交接，旧服务的 Redis 中间状态不会迁入新数据库。
 3. 部署已移除 Skytek 路由和飞书长连接的 blog-go 构建，随后启动新服务。确保同一飞书应用只有新服务消费按钮事件。博客的构建 ID 和 SSE 接口继续走博客。
 4. 在现有 webhook 域名的 Nginx server 中加入下列 location。保留 `proxy_pass` 的写法以转发完整 URI。检查 `nginx -t` 成功后重载。如果 Nginx 在容器中，请将上游改为其网络可达的服务地址。

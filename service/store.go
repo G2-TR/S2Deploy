@@ -28,6 +28,7 @@ var targets = map[string]target{
 	"g2-plat": {"build-g2plat.yml", "PLAT部署", "g2"},
 	"g2-call": {"build-g2call.yml", "CALL部署", "g2"},
 	"g2-jzxt": {"build-g2jzxt.yml", "JZXT部署", "g2"},
+	"g2-qwxt": {"build-g2qwxt.yml", "QWXT部署", "g2"},
 }
 
 type deployment struct {
