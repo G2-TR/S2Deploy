@@ -17,36 +17,10 @@ on:
         required: false
         default: prod-merge
         type: string
-      binary_name:
-        description: Binary filename override. Leave empty to use G2Chis.
-        required: false
-        type: string
-      deploy_path:
-        description: Absolute deployment path override. Leave empty to use the default G2Chis path.
-        required: false
-        type: string
-      backup_dir:
-        description: Absolute backup directory override. Leave empty to use the default G2Chis backup directory.
-        required: false
-        type: string
-      supervisor_target:
-        description: supervisorctl target override. Leave empty to use CHIS:.
-        required: false
-        type: string
       build_path:
         description: Go package path to build.
         required: false
         default: .
-        type: string
-      goos:
-        description: Target GOOS.
-        required: false
-        default: linux
-        type: string
-      goarch:
-        description: Target GOARCH.
-        required: false
-        default: amd64
         type: string
       cgo_enabled:
         description: CGO_ENABLED value used for the build.
@@ -66,15 +40,11 @@ jobs:
     uses: ./.github/workflows/deploy-g2.yml
     secrets: inherit
     with:
+      server81: true
       default_binary: G2Chis
-      default_supervisor: "CHIS:"
       repository_url: ${{ inputs.repository_url }}
       source_branch: ${{ inputs.source_branch }}
-      binary_name: ${{ inputs.binary_name }}
-      deploy_path: ${{ inputs.deploy_path }}
-      backup_dir: ${{ inputs.backup_dir }}
-      supervisor_target: ${{ inputs.supervisor_target }}
       build_path: ${{ inputs.build_path }}
-      goos: ${{ inputs.goos }}
-      goarch: ${{ inputs.goarch }}
+      goos: linux
+      goarch: amd64
       cgo_enabled: ${{ inputs.cgo_enabled }}

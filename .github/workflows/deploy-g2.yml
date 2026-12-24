@@ -3,12 +3,15 @@ name: Deploy legacy G2 service
 on:
   workflow_call:
     inputs:
+      server81:
+        type: boolean
+        default: false
       default_binary:
         type: string
         required: true
       default_supervisor:
         type: string
-        required: true
+        required: false
       repository_url:
         type: string
         required: true
@@ -17,16 +20,16 @@ on:
         required: true
       binary_name:
         type: string
-        required: true
+        required: false
       deploy_path:
         type: string
-        required: true
+        required: false
       backup_dir:
         type: string
-        required: true
+        required: false
       supervisor_target:
         type: string
-        required: true
+        required: false
       build_path:
         type: string
         required: true
@@ -50,9 +53,18 @@ jobs:
       - macOS
 
     steps:
+      - name: Check out 81 deployment scripts
+        if: inputs.server81
+        uses: actions/checkout@v4
+        with:
+          path: deployment
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Resolve deployment settings
         id: settings
         env:
+          SERVER81: ${{ inputs.server81 }}
           DEFAULT_BINARY: ${{ inputs.default_binary }}
           DEFAULT_SUPERVISOR: ${{ inputs.default_supervisor }}
           INPUT_BINARY_NAME: ${{ inputs.binary_name }}
@@ -61,6 +73,14 @@ jobs:
           INPUT_SUPERVISOR_TARGET: ${{ inputs.supervisor_target }}
         run: |
           set -e
+          if [ "$SERVER81" = true ]; then
+            case "$DEFAULT_BINARY" in
+              G2Work|G2Call|G2Chis|G2Plat|G2Jzxt) ;;
+              *) echo "Unsupported 81 service" >&2; exit 1 ;;
+            esac
+            echo "binary_name=$DEFAULT_BINARY" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           BINARY_NAME="$INPUT_BINARY_NAME"
           if [ -z "$BINARY_NAME" ]; then
             BINARY_NAME="$DEFAULT_BINARY"
@@ -221,11 +241,33 @@ jobs:
                 ;;
             esac
           fi
+          # The 81 runner already trusts the SSH host used for S2Work.
+          if [ "${{ inputs.server81 }}" = true ]; then
+            exit 0
+          fi
           mkdir -p ~/.ssh
           touch ~/.ssh/known_hosts
           ssh-keyscan -p ${{ secrets.MAIN_SERVER_PORT }} ${{ secrets.MAIN_SERVER_HOST }} >> ~/.ssh/known_hosts
 
+      - name: Publish and verify one service in the 81 nginx container
+        if: inputs.server81
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.MAIN_SERVER_HOST }}
+          DEPLOY_PORT: ${{ secrets.MAIN_SERVER_PORT }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+          BINARY_NAME: ${{ steps.settings.outputs.binary_name }}
+        run: |
+          set -euo pipefail
+          file="dist/$BINARY_NAME"
+          digest=$(shasum -a 256 "$file" | awk '{print $1}')
+          script=$(python3 -c 'import shlex, sys; print(shlex.quote(sys.stdin.read()))' < deployment/.github/scripts/publish-g281.py)
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -p "$DEPLOY_PORT" "root@$DEPLOY_HOST" \
+            "python3 -c $script $BINARY_NAME $digest" < "$file"
+          echo "81 $BINARY_NAME: $(git -C source rev-parse HEAD) · SHA-256 $digest" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload binary to server temp path
+        if: ${{ !inputs.server81 }}
         env:
           BINARY_NAME: ${{ steps.settings.outputs.binary_name }}
           TEMP_PATH: ${{ steps.settings.outputs.temp_path }}
@@ -234,6 +276,7 @@ jobs:
           sshpass -p "${{ secrets.SSH_PASSWORD }}" scp -P ${{ secrets.MAIN_SERVER_PORT }} "dist/${BINARY_NAME}" root@${{ secrets.MAIN_SERVER_HOST }}:"${TEMP_PATH}"
 
       - name: Backup old binary and deploy new binary
+        if: ${{ !inputs.server81 }}
         env:
           BINARY_NAME: ${{ steps.settings.outputs.binary_name }}
           DEPLOY_PATH: ${{ steps.settings.outputs.deploy_path }}
@@ -259,6 +302,7 @@ jobs:
           EOF
 
       - name: Verify deployment
+        if: ${{ !inputs.server81 }}
         env:
           DEPLOY_PATH: ${{ steps.settings.outputs.deploy_path }}
         run: |

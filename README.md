@@ -24,9 +24,25 @@
 - `Page/Run/Img/` 只补真实图片。源码缺少 `G1.png` 时使用演示站同名文件并核对 SHA-256。找不到可信副本且 81 也缺少该文件时停止发布。缺少的模块配置和 `G1000.png` 至 `G1099.png` 会在日志中告警，不生成占位文件。
 - 旧版 Work 保存在站点外的 `last/work81-*/previous`，同级 `added.txt` 记录本次补入的公共文件。发布校验失败时自动恢复旧版并移除本次新增文件。
 
-## 配置和启动
+### 81 后端部署
 
-G2 后端工作流默认编译 `linux/amd64` 可执行文件。G2Qwxt 部署到 `/storage/sites/G2/G2Qwxt`，由 Supervisor 的 `QWXT:` 进程组管理。
+WORK、CHIS、CALL、PLAT、JZXT 五个现有入口启用 `server81`。飞书和手动运行沿用相同的工作流文件，默认读取 `G2CHIS_REPO` 的 `prod-merge` 分支。每个入口固定构建 `linux/amd64`，目标程序、路径、Supervisor 实例由入口确定。手动运行仍可选择源码、分支、构建路径和 CGO 设置。
+
+| 服务 | 81 容器内 Supervisor 实例 | RPC 端口 |
+| --- | --- | --- |
+| G2Work | `G2Work:G2Work_0` | 9883 |
+| G2Chis | `G2Chis:G2Chis_0` | 9890 |
+| G2Call | `G2Call:G2Call_0` | 9885 |
+| G2Plat | `G2Plat:G2Plat_0` | 9892 |
+| G2Jzxt | `G2Jzxt:G2Jzxt_0` | 9893 |
+
+Runner 需要已验证的 81 SSH 主机密钥，使用 `MAIN_SERVER_HOST`、`MAIN_SERVER_PORT`、`SSH_PASSWORD`。脚本将程序通过 SSH 传给 81，核对容器挂载、目标配置、SHA-256 和 ELF 架构后，在 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last` 原子替换单个程序。容器内对应 `/sync/site/G2CORE_FMCS_CN_0443/last`。脚本只重启目标实例，核对进程实际运行的文件、监听端口和主服务建立的连接。若验证失败，会恢复旧程序并再次启动。临时目录随发布结束清理。`Conf`、`Docs`、`Page` 和授权文件原样保留。
+
+81 的 `/home/dk/G2.yaml` 把 `/home/dk/supervisor` 只读挂载到 `nginx` 的 `/etc/supervisor/conf.d`，把 `/var/log/g2-supervisor` 挂载到 `/etc/supervisor/logs.d`。重建前应保留 `PH=G2CORE_FMCS_CN` 和启动检查，防止镜像执行首次安装。可用 `docker exec nginx supervisorctl status` 检查全部七个进程。
+
+G2 主服务、G2Plan 不在这五个入口的发布范围内。TRNG、QWXT 继续沿用原有的宿主机发布逻辑。
+
+## 配置和启动
 
 部署服务镜像为 `ghcr.io/g2-tr/s2deploy`，仅发布 `linux/arm64`，适用于 M 系列 Mac 上的 Docker。推送 `v*` 版本标签会发布版本号、`latest` 和 `sha-<完整提交号>` 三个镜像标签。也可以在 GitHub Actions 的 **Publish deploy service image** 工作流选择 `main` 手动发布 `latest` 和对应提交的镜像。
 
