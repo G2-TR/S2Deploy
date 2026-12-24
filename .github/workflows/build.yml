@@ -24,8 +24,10 @@ jobs:
     uses: ./.github/workflows/deploy-work-frontend.yml
     with:
       demo: false
+      server81: true
     secrets:
-      MAIN_SERVER_REPO: ${{ secrets.MAIN_SERVER_REPO }}
+      S2WORK_GIT_URL: ${{ secrets.S2WORK_GIT_URL }}
+      S2WORK_GIT_TOKEN: ${{ secrets.S2WORK_GIT_TOKEN }}
       MAIN_SERVER_HOST: ${{ secrets.MAIN_SERVER_HOST }}
       MAIN_SERVER_PORT: ${{ secrets.MAIN_SERVER_PORT }}
       SSH_PASSWORD: ${{ secrets.SSH_PASSWORD }}

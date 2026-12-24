@@ -6,8 +6,13 @@ on:
       demo:
         type: boolean
         required: true
+      server81:
+        type: boolean
+        default: false
     secrets:
-      MAIN_SERVER_REPO:
+      S2WORK_GIT_URL:
+        required: true
+      S2WORK_GIT_TOKEN:
         required: true
       MAIN_SERVER_HOST:
         required: true
@@ -26,18 +31,44 @@ jobs:
   build:
     runs-on: [self-hosted, macOS]
     steps:
-      - name: Clone or pull from GitLab
+      - name: Fetch S2Work master from Gitea
+        shell: bash
+        env:
+          S2WORK_GIT_URL: ${{ secrets.S2WORK_GIT_URL }}
+          S2WORK_GIT_TOKEN: ${{ secrets.S2WORK_GIT_TOKEN }}
         run: |
-          if [ -d "source/.git" ]; then
-            echo "Cache found, pulling latest changes..."
-            cd source
-            git remote set-url origin ${{ secrets.MAIN_SERVER_REPO }}
-            git fetch --depth 1 origin master
-            git reset --hard FETCH_HEAD
+          set -euo pipefail
+          : "${S2WORK_GIT_TOKEN:?Missing S2Work read token}"
+          repo="${S2WORK_GIT_URL:?Missing S2Work clone URL}"
+          export GIT_TERMINAL_PROMPT=0 LC_ALL=C
+          GIT_ASKPASS=$(mktemp "$RUNNER_TEMP/s2work-askpass.XXXXXXXX")
+          export GIT_ASKPASS
+          trap 'rm -f "$GIT_ASKPASS"' EXIT
+          cat > "$GIT_ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) echo llx ;;
+            *Password*) printf '%s\n' "$S2WORK_GIT_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          chmod 700 "$GIT_ASKPASS"
+          if [ -d source/.git ]; then
+            git -C source remote set-url origin "$repo"
+            git -C source -c credential.helper= fetch --depth 1 origin master
+            git -C source reset --hard FETCH_HEAD
           else
-            echo "No cache found, cloning repository..."
-            git clone --depth 1 --branch master --single-branch ${{ secrets.MAIN_SERVER_REPO }} source
+            git -c credential.helper= clone --depth 1 --branch master --single-branch "$repo" source
           fi
+          echo "S2Work master: $(git -C source rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check out 81 deployment scripts
+        if: inputs.server81 && !inputs.demo
+        uses: actions/checkout@v4
+        with:
+          path: deployment
+          persist-credentials: false
+          sparse-checkout: .github/scripts
 
       - name: Add Homebrew to PATH
         if: runner.os == 'macOS'
@@ -86,7 +117,7 @@ jobs:
           sshpass -p "${{ secrets.SSH_PASSWORD }}" ssh -p ${{ secrets.MAIN_SERVER_PORT }} root@${{ secrets.MAIN_SERVER_HOST }} "ssh-keyscan -p ${{ secrets.DEMO_SERVER_PORT }} ${{ secrets.DEMO_SERVER_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
 
       - name: Backup existing Work directory on server
-        if: ${{ !inputs.demo }}
+        if: ${{ !inputs.demo && !inputs.server81 }}
         run: |
           TIMESTAMP=$(date +"%Y%m%d_%H%M%S")
           BACKUP_DIR="/storage/sites/G2/Page/Work_backup_$TIMESTAMP"
@@ -117,11 +148,52 @@ jobs:
             echo "node_modules cache hit, skipping install."
           fi
 
+      - name: Clear previous 81 build output
+        if: inputs.server81 && !inputs.demo
+        working-directory: ./source
+        run: rm -rf -- Run/Work
+
       - name: Build project
         working-directory: ./source
         run: npm run build
 
+      - name: Package Work and shared assets for 81
+        if: inputs.server81 && !inputs.demo
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle=$(mktemp "$RUNNER_TEMP/work81.XXXXXXXX")
+          echo "WORK81_BUNDLE=$bundle" >> "$GITHUB_ENV"
+          python3 deployment/.github/scripts/package-work81.py source "$bundle"
+
+      - name: Publish and verify Work on 81
+        if: inputs.server81 && !inputs.demo
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.MAIN_SERVER_HOST }}
+          DEPLOY_PORT: ${{ secrets.MAIN_SERVER_PORT }}
+          SSHPASS: ${{ secrets.SSH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          root=/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last
+          target="root@$DEPLOY_HOST"
+          remote=(sshpass -e ssh -p "$DEPLOY_PORT" "$target")
+          package=$("${remote[@]}" 'mktemp /tmp/work81.XXXXXXXX')
+          [[ "$package" =~ ^/tmp/work81\.[a-zA-Z0-9]+$ ]]
+          trap '"${remote[@]}" "rm -f -- $package"' EXIT
+          sshpass -e scp -P "$DEPLOY_PORT" "$WORK81_BUNDLE" "$target:$package"
+          "${remote[@]}" "python3 - '$root' '$package'" < deployment/.github/scripts/publish-work81.py
+
+      - name: Clean 81 package
+        if: always() && inputs.server81 && !inputs.demo
+        shell: bash
+        run: |
+          if [[ "${WORK81_BUNDLE:-}" == "$RUNNER_TEMP"/work81.* ]]; then
+            rm -f -- "$WORK81_BUNDLE"
+          fi
+
       - name: Create deployment package
+        if: inputs.demo || !inputs.server81
         working-directory: ./source
         run: |
           tar -czf Work.tar.gz Run/Work/
@@ -129,7 +201,7 @@ jobs:
           echo "Package created: Work.tar.gz ($FILE_SIZE)"
 
       - name: Upload package to server
-        if: ${{ !inputs.demo }}
+        if: ${{ !inputs.demo && !inputs.server81 }}
         run: |
           sshpass -p "${{ secrets.SSH_PASSWORD }}" scp -P ${{ secrets.MAIN_SERVER_PORT }} source/Work.tar.gz root@${{ secrets.MAIN_SERVER_HOST }}:/storage/sites/G2/Page/
 
@@ -142,7 +214,7 @@ jobs:
           sshpass -p "${{ secrets.SSH_PASSWORD }}" ssh -p ${{ secrets.MAIN_SERVER_PORT }} root@${{ secrets.MAIN_SERVER_HOST }} "sshpass -p '${{ secrets.DEMO_SSH_PASSWORD }}' scp -P ${{ secrets.DEMO_SERVER_PORT }} /tmp/Work.tar.gz root@${{ secrets.DEMO_SERVER_HOST }}:/storage/sites/G2/Page/G2Demo && rm -f /tmp/Work.tar.gz"
 
       - name: Extract package on server
-        if: ${{ !inputs.demo }}
+        if: ${{ !inputs.demo && !inputs.server81 }}
         run: |
           sshpass -p "${{ secrets.SSH_PASSWORD }}" ssh -p ${{ secrets.MAIN_SERVER_PORT }} root@${{ secrets.MAIN_SERVER_HOST }} "cd /storage/sites/G2/Page && rm -rf Work && tar -xzf Work.tar.gz --strip-components=1 && rm -f Work.tar.gz && echo 'Deployment completed successfully'"
 
@@ -152,7 +224,7 @@ jobs:
           sshpass -p "${{ secrets.SSH_PASSWORD }}" ssh -p ${{ secrets.MAIN_SERVER_PORT }} root@${{ secrets.MAIN_SERVER_HOST }} "sshpass -p '${{ secrets.DEMO_SSH_PASSWORD }}' ssh -p ${{ secrets.DEMO_SERVER_PORT }} root@${{ secrets.DEMO_SERVER_HOST }} \"cd /storage/sites/G2/Page/G2Demo && rm -rf Work && tar -xzf Work.tar.gz --strip-components=1 && rm -f Work.tar.gz && echo 'Deployment completed successfully'\""
 
       - name: Verify deployment
-        if: ${{ !inputs.demo }}
+        if: ${{ !inputs.demo && !inputs.server81 }}
         run: |
           sshpass -p "${{ secrets.SSH_PASSWORD }}" ssh -p ${{ secrets.MAIN_SERVER_PORT }} root@${{ secrets.MAIN_SERVER_HOST }} "if [ -d '/storage/sites/G2/Page/Work' ]; then echo 'Deployment verified: Work directory exists'; ls -la '/storage/sites/G2/Page/Work' | head -10; else echo 'ERROR: Work directory not found after deployment'; exit 1; fi"
 

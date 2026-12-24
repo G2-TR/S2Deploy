@@ -105,6 +105,7 @@ func serve() error {
 		s:            s,
 		githubSecret: os.Getenv("GITHUB_WEBHOOK_SECRET"),
 		gitlabToken:  os.Getenv("GITLAB_WEBHOOK_TOKEN"),
+		giteaSecret:  os.Getenv("GITEA_WEBHOOK_SECRET"),
 		larkToken:    os.Getenv("FEISHU_VERIFICATION_TOKEN"),
 	}
 	addr := os.Getenv("LISTEN_ADDR")

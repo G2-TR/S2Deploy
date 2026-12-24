@@ -25,7 +25,8 @@ jobs:
     with:
       demo: false
     secrets:
-      MAIN_SERVER_REPO: ${{ secrets.MAIN_SERVER_REPO }}
+      S2WORK_GIT_URL: ${{ secrets.S2WORK_GIT_URL }}
+      S2WORK_GIT_TOKEN: ${{ secrets.S2WORK_GIT_TOKEN }}
       MAIN_SERVER_HOST: ${{ secrets.WORK_SERVER_HOST }}
       MAIN_SERVER_PORT: ${{ secrets.WORK_SERVER_PORT }}
       SSH_PASSWORD: ${{ secrets.WORK_SSH_PASSWORD }}

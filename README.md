@@ -1,6 +1,6 @@
 # S2Deploy
 
-历史 Work 前端和 G2 服务的飞书自动部署。独立 Go 服务接收 GitLab 推送、发送飞书卡片、处理按钮长连接、触发 GitHub Actions，并把进度和最终结果写回飞书。状态保存在本地 bbolt 数据库。GitHub runner 继续从 GitLab 拉取部署时的分支最新代码。
+历史 Work 前端和 G2 服务的飞书自动部署。独立 Go 服务接收 Gitea 和 GitLab 推送、发送飞书卡片、处理按钮长连接、触发 GitHub Actions，并把进度和最终结果写回飞书。状态保存在本地 bbolt 数据库。S2Work 从 Gitea 拉取 master，其他项目沿用各自的源码配置。
 
 ## 历史部署目标
 
@@ -9,7 +9,20 @@
 | Work 前端 81、演示、90 | `build.yml`、`build-demo.yml`、`build-work.yml` | `master` |
 | G2 CHIS、WORK、TRNG、PLAT、CALL、JZXT、QWXT | `build-chis.yml`、`build-g2work.yml`、`build-g2trng.yml`、`build-g2plat.yml`、`build-g2call.yml`、`build-g2jzxt.yml`、`build-g2qwxt.yml` | `prod-merge` |
 
-上述入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。服务器端的目录、备份、解包或 Supervisor 重启及原有验收步骤沿用历史流程。
+上述入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。演示和 90 的发布路径与步骤保持不变。
+
+### S2Work 前端
+
+三个入口共用 GitHub Actions Secrets `S2WORK_GIT_URL`（无凭据的克隆地址）和 `S2WORK_GIT_TOKEN`（建议只授予源码读取权限），用于读取 Gitea 的 `llx/S2Work`。令牌通过临时 `GIT_ASKPASS` 提供，不写入克隆地址。Actions 摘要记录实际构建的提交。源码拉取与飞书推送回调是独立配置。
+
+在 `llx/S2Work` 的 Webhook 设置中选择 Gitea、POST、JSON 和 Push events，回调到部署服务的 `/api/skytek/GiteaWebhook`，密钥与容器的 `GITEA_WEBHOOK_SECRET` 相同。服务校验请求体的 HMAC-SHA256 签名，仅接受该仓库的分支推送，忽略标签和删除分支事件。沿用 Work 前端群和模板，只有 master 上的卡片可以发起部署。
+
+只有 `build.yml` 启用 `server81`。81 站点根目录为 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last/Page`。打包和发布脚本使用 Python 3。
+
+- `Run/Work/` 整体发布到 `Page/Work/`，包含入口、脚本、样式、图片和根目录字体。发布前后检查入口引用的 JS、CSS 文件。
+- `Page/Cdn/` 只补缺失的公共依赖和 `Cdn/天锐81/` 下的模块配置。保留原有 `config.js`，缺失时停止发布。其他站点的配置、`common.js` 和检测到密码等字段的模块配置不进入部署包。
+- `Page/Run/Img/` 只补真实图片。源码缺少 `G1.png` 时使用演示站同名文件并核对 SHA-256。找不到可信副本且 81 也缺少该文件时停止发布。缺少的模块配置和 `G1000.png` 至 `G1099.png` 会在日志中告警，不生成占位文件。
+- 旧版 Work 保存在站点外的 `last/work81-*/previous`，同级 `added.txt` 记录本次补入的公共文件。发布校验失败时自动恢复旧版并移除本次新增文件。
 
 ## 配置和启动
 
@@ -34,7 +47,8 @@ cp -n .env.example .env
 | `GITHUB_REPOSITORY` | 工作流仓库，默认 `G2-TR/S2Deploy` |
 | `GITHUB_TOKEN` | 对该仓库有 Actions 读写权限的令牌，用于 dispatch、查询运行及作业 |
 | `GITHUB_WEBHOOK_SECRET` | 与 GitHub 仓库 Webhook 配置相同的签名密钥，订阅 Workflow runs，使用 JSON |
-| `GITLAB_WEBHOOK_TOKEN` | 在历史 Work 和 G2 的 GitLab Push webhook 设置相同的 Secret token |
+| `GITLAB_WEBHOOK_TOKEN` | 原有 GitLab 回调共享的 Secret token |
+| `GITEA_WEBHOOK_SECRET` | S2Work 推送专用签名密钥。未设置时 Gitea 接口返回 503，其他入口不受影响 |
 | `FEISHU_APP_ID`、`FEISHU_APP_SECRET` | 原飞书应用的身份凭据。切换时轮换原本写入博客代码的密钥 |
 | `FEISHU_WORK_CHAT_ID`、`FEISHU_G2_CHAT_ID` | 前端部署群（S2Work、G2un.work、G2vw.work）和 G2 后端部署群的 chat ID，按钮处理会校验来源群和分支 |
 | `FEISHU_VERIFICATION_TOKEN` | 使用原 `LarkWebhook` HTTP 验证地址时填写。部署按钮使用飞书长连接 |

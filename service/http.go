@@ -17,13 +17,14 @@ import (
 )
 
 type hooks struct {
-	s                                    *service
-	githubSecret, gitlabToken, larkToken string
+	s                                                 *service
+	githubSecret, gitlabToken, giteaSecret, larkToken string
 }
 
 func (h hooks) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("POST /api/skytek/GiteaWebhook", h.giteaWork)
 	mux.HandleFunc("POST /api/skytek/GitlabWebhook", h.push("work"))
 	mux.HandleFunc("POST /api/skytek/GitlabWebhookG2", h.push("g2"))
 	mux.HandleFunc("POST /api/skytek/GitlabWebhookVue3", h.push("vue3"))
@@ -77,21 +78,24 @@ func (h hooks) push(route string) http.HandlerFunc {
 				msg = p.Commits[len(p.Commits)-1].Message
 			}
 		}
-		card, e := h.s.cards.create(r.Context(), notifyTemplate[source], pushVars(p.Ref, msg, p.User, source))
-		if e == nil {
-			uuid := r.Header.Get("X-Gitlab-Event-UUID")
-			if uuid != "" {
-				uuid = shortID(source + ":" + uuid)
-			}
-			e = h.s.cards.send(r.Context(), group, card, uuid)
-		}
-		if e != nil {
-			log.Printf("GitLab notification: %v", e)
-			w.WriteHeader(502)
-			return
-		}
-		w.WriteHeader(204)
+		h.sendPush(w, r, source, group, r.Header.Get("X-Gitlab-Event-UUID"), pushVars(p.Ref, msg, p.User, source))
 	}
+}
+
+func (h hooks) sendPush(w http.ResponseWriter, r *http.Request, source, group, delivery string, vars map[string]any) {
+	card, err := h.s.cards.create(r.Context(), notifyTemplate[source], vars)
+	if err == nil {
+		if delivery != "" {
+			delivery = shortID(source + ":" + delivery)
+		}
+		err = h.s.cards.send(r.Context(), group, card, delivery)
+	}
+	if err != nil {
+		log.Printf("%s push notification: %v", source, err)
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h hooks) challenge(w http.ResponseWriter, r *http.Request) {
