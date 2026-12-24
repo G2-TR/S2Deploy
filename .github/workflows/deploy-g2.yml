@@ -109,7 +109,36 @@ jobs:
           echo "supervisor_target=$SUPERVISOR_TARGET" >> "$GITHUB_OUTPUT"
           echo "temp_path=$TEMP_PATH" >> "$GITHUB_OUTPUT"
 
+      - name: Clone G2Work from Gitea for 81
+        if: inputs.server81 && !inputs.repository_url
+        shell: bash
+        env:
+          G2WORK_GIT_URL: ${{ secrets.G2WORK_GIT_URL }}
+          G2WORK_GIT_TOKEN: ${{ secrets.G2WORK_GIT_TOKEN }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          set -euo pipefail
+          : "${G2WORK_GIT_URL:?Missing G2Work clone URL}"
+          : "${G2WORK_GIT_TOKEN:?Missing G2Work read token}"
+          export LC_ALL=C GIT_TERMINAL_PROMPT=0
+          GIT_ASKPASS=$(mktemp "$RUNNER_TEMP/g2work-askpass.XXXXXXXX")
+          export GIT_ASKPASS
+          trap 'rm -f "$GIT_ASKPASS"' EXIT
+          cat > "$GIT_ASKPASS" <<'EOF'
+          #!/bin/sh
+          case "$1" in
+            *Username*) echo llx ;;
+            *Password*) printf '%s\n' "$G2WORK_GIT_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          EOF
+          chmod 700 "$GIT_ASKPASS"
+          rm -rf source
+          git -c credential.helper= -c http.followRedirects=false clone --depth 1 --single-branch --branch "$SOURCE_BRANCH" -- "$G2WORK_GIT_URL" source
+          test -f source/go.mod
+
       - name: Resolve repository URL
+        if: ${{ !inputs.server81 || inputs.repository_url != '' }}
         id: repo
         env:
           INPUT_REPOSITORY_URL: ${{ inputs.repository_url }}
@@ -128,6 +157,7 @@ jobs:
           echo "repository_url=$REPOSITORY_URL" >> "$GITHUB_OUTPUT"
 
       - name: Clone service source
+        if: ${{ !inputs.server81 || inputs.repository_url != '' }}
         env:
           SOURCE_BRANCH: ${{ inputs.source_branch }}
           REPOSITORY_URL: ${{ steps.repo.outputs.repository_url }}

@@ -9,7 +9,7 @@ on:
         description: Optional Feishu deployment identifier. Leave empty for manual runs.
         type: string
       repository_url:
-        description: Git clone URL. Leave empty to use secret G2CHIS_REPO.
+        description: Optional clone URL override. Leave empty for Gitea G2Work. Overrides do not receive the Gitea token.
         required: false
         type: string
       source_branch:

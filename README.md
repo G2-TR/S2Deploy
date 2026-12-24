@@ -1,6 +1,6 @@
 # S2Deploy
 
-历史 Work 前端和 G2 服务的飞书自动部署。独立 Go 服务接收 Gitea 和 GitLab 推送、发送飞书卡片、处理按钮长连接、触发 GitHub Actions，并把进度和最终结果写回飞书。状态保存在本地 bbolt 数据库。S2Work 从 Gitea 拉取 master，其他项目沿用各自的源码配置。
+历史 Work 前端和 G2 服务的飞书自动部署。独立 Go 服务接收 Gitea 和 GitLab 推送、发送飞书卡片、处理按钮长连接、触发 GitHub Actions，并把进度和最终结果写回飞书。状态保存在本地 bbolt 数据库。S2Work 前端和 81 的五个 G2 后端入口分别从 Gitea 拉取 master 和 prod-merge，其他项目沿用各自的源码配置。
 
 ## 历史部署目标
 
@@ -26,7 +26,11 @@
 
 ### 81 后端部署
 
-WORK、CHIS、CALL、PLAT、JZXT 五个现有入口启用 `server81`。飞书和手动运行沿用相同的工作流文件，默认读取 `G2CHIS_REPO` 的 `prod-merge` 分支。每个入口固定构建 `linux/amd64`，目标程序、路径、Supervisor 实例由入口确定。手动运行仍可选择源码、分支、构建路径和 CGO 设置。
+WORK、CHIS、CALL、PLAT、JZXT 五个现有入口启用 `server81`。飞书和手动运行沿用相同的工作流文件，默认从 Gitea 的 `vic/G2Work` 拉取 `prod-merge` 分支。每个入口固定构建 `linux/amd64`，目标程序、路径、Supervisor 实例由入口确定。手动运行仍可选择源码、分支、构建路径和 CGO 设置。
+
+默认源码地址使用 Actions Secret `G2WORK_GIT_URL`，填写不含凭据的克隆地址。通过 `G2WORK_GIT_TOKEN` 和临时 `GIT_ASKPASS` 提供 llx 账号的令牌。建议使用只读令牌。手动指定其他仓库地址时不会传入该令牌。TRNG、QWXT 的默认仓库仍由 `G2CHIS_REPO` 指定。
+
+在 `vic/G2Work` 注册 Gitea Push Webhook，使用 POST、JSON、分支过滤器 `*` 和路径 `/api/skytek/GiteaWebhookG2`。签名使用部署服务已有的 `GITEA_WEBHOOK_SECRET`。仅该仓库的分支推送会进入 G2 后端飞书群，标签和删除分支事件会被忽略。只有 `prod-merge` 的卡片开放部署按钮。旧 GitLab 回调仍然可用，两个平台同时推送同一提交可能各产生一张卡片。
 
 | 服务 | 81 容器内 Supervisor 实例 | RPC 端口 |
 | --- | --- | --- |
@@ -64,7 +68,7 @@ cp -n .env.example .env
 | `GITHUB_TOKEN` | 对该仓库有 Actions 读写权限的令牌，用于 dispatch、查询运行及作业 |
 | `GITHUB_WEBHOOK_SECRET` | 与 GitHub 仓库 Webhook 配置相同的签名密钥，订阅 Workflow runs，使用 JSON |
 | `GITLAB_WEBHOOK_TOKEN` | 原有 GitLab 回调共享的 Secret token |
-| `GITEA_WEBHOOK_SECRET` | S2Work 推送专用签名密钥。未设置时 Gitea 接口返回 503，其他入口不受影响 |
+| `GITEA_WEBHOOK_SECRET` | S2Work 和 G2Work 两个 Gitea 入口共用的推送签名密钥。未设置时 Gitea 接口返回 503，其他入口不受影响 |
 | `FEISHU_APP_ID`、`FEISHU_APP_SECRET` | 原飞书应用的身份凭据。切换时轮换原本写入博客代码的密钥 |
 | `FEISHU_WORK_CHAT_ID`、`FEISHU_G2_CHAT_ID` | 前端部署群（S2Work、G2un.work、G2vw.work）和 G2 后端部署群的 chat ID，按钮处理会校验来源群和分支 |
 | `FEISHU_VERIFICATION_TOKEN` | 使用原 `LarkWebhook` HTTP 验证地址时填写。部署按钮使用飞书长连接 |

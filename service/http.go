@@ -24,7 +24,8 @@ type hooks struct {
 func (h hooks) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("POST /api/skytek/GiteaWebhook", h.giteaWork)
+	mux.HandleFunc("POST /api/skytek/GiteaWebhook", h.giteaPush("llx/S2Work", "work"))
+	mux.HandleFunc("POST /api/skytek/GiteaWebhookG2", h.giteaPush("vic/G2Work", "g2"))
 	mux.HandleFunc("POST /api/skytek/GitlabWebhook", h.push("work"))
 	mux.HandleFunc("POST /api/skytek/GitlabWebhookG2", h.push("g2"))
 	mux.HandleFunc("POST /api/skytek/GitlabWebhookVue3", h.push("vue3"))
