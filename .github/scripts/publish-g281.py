@@ -37,39 +37,63 @@ def preflight(name):
         raise RuntimeError(f"Missing installed executable: {binary}")
     inside("test", "-s", str(CONTAINER_ROOT / "Conf" / (name + ".ini")))
     inside("test", "-s", f"/etc/supervisor/conf.d/{name}.conf")
+    # Require a working probe and gateway before touching the installed binary.
+    if not grpc_registered(9882):
+        raise RuntimeError("Cannot verify G2 gRPC on 9882; deployment skipped")
     return binary
 
 
+def grpc_registered(port):
+    # G2 has no standard gRPC health service. An absent method on a registered
+    # service is distinguishable from an unknown service. Never call Service.
+    headers = inside(
+        "curl", "-q", "-sS", "--noproxy", "*", "--max-time", "3",
+        "--http2-prior-knowledge", "-D", "-", "-o", "/dev/null",
+        "-H", "content-type: application/grpc", "-H", "te: trailers", "-d", "",
+        f"http://127.0.0.1:{port}/pb.G2Grpc/DeploymentProbe",
+    ).splitlines()
+    fields = {k.lower(): v.strip() for k, sep, v in (h.partition(":") for h in headers) if sep}
+    return (
+        bool(headers) and headers[0].strip() == "HTTP/2 200"
+        and fields.get("content-type") == "application/grpc"
+        and fields.get("grpc-status") == "12"
+        and fields.get("grpc-message") == "unknown method DeploymentProbe for service pb.G2Grpc"
+    )
+
+
 def running_pid(name):
-    # Verify both the process serving this port and the main G2 client's connection.
     target = f"{name}:{name}_0"
     pid = int(inside("supervisorctl", "pid", target))
     if pid <= 1:
-        return None
+        raise RuntimeError(f"{target} has no running PID")
     inside("test", f"/proc/{pid}/exe", "-ef", str(CONTAINER_ROOT / name))
     endpoint = f"127.0.0.1:{PORTS[name]}"
     listening = inside("ss", "-Hlnpt").splitlines()
     if not any(row.split()[3] == endpoint and f"pid={pid}," in row for row in listening):
-        return None
-    connected = inside("ss", "-Hntp", "state", "established").splitlines()
-    if any(row.split()[3] == endpoint and '"G2",pid=' in row for row in connected):
-        return pid
-    return None
+        raise RuntimeError(f"PID {pid} is not listening on {endpoint}")
+    # Idle gRPC channels need not have an established TCP connection.
+    if not grpc_registered(PORTS[name]):
+        raise RuntimeError(f"pb.G2Grpc not confirmed on {endpoint}")
+    return pid
 
 
 def restart(name):
     target = f"{name}:{name}_0"
     print(inside("supervisorctl", "restart", target, timeout=90), flush=True)
     deadline = time.monotonic() + 60
+    reason = "no readiness check completed"
     while time.monotonic() < deadline:
-        pid = running_pid(name)
-        if pid:
+        try:
+            pid = running_pid(name)
             time.sleep(3)
             if running_pid(name) == pid:
-                print(f"{target} running, PID {pid}, G2 connected on {PORTS[name]}", flush=True)
+                print(f"{target} running, PID {pid}, pb.G2Grpc verified on {PORTS[name]}", flush=True)
                 return
+            reason = f"PID changed during verification (was {pid})"
+        except (RuntimeError, subprocess.SubprocessError, ValueError) as error:
+            reason = str(error)
         time.sleep(1)
-    raise RuntimeError(f"{target} did not establish a stable connection to G2")
+    raise RuntimeError(f"{target} failed readiness check: {reason}")
 
 
 def receive(source, path, expected):
