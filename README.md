@@ -11,7 +11,7 @@
 
 上述入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。演示和 90 的发布路径与步骤保持不变。
 
-81 的 Work 前端和五个后端入口均发布到 `beta`。Nginx 对 `g2core.fmcs.cn` 的业务页面和 G1/G2 接口按 `$remote_addr` 精确分流，`183.36.246.119` 使用 `beta/Page` 和端口 8881，其他来源使用 `last/Page` 和端口 9881。`last/Page` 不存在时，对应请求返回 503。独立的 `/G2Demo` 代理保持原样。
+81 的 Work 前端和五个后端入口均发布到 `beta`。Nginx 对 `g2core.fmcs.cn` 的业务页面和 G1/G2 接口按 `$remote_addr` 精确分流，`183.36.246.119` 使用 `beta/Page` 和原网关端口 9881，其他来源使用 `last/Page` 和预留端口 8881。`last/Page` 不存在时，对应请求返回 503。独立的 `/G2Demo` 代理保持原样。
 
 ### S2Work 前端
 
@@ -36,13 +36,13 @@ WORK、CHIS、CALL、PLAT、JZXT 五个现有入口启用 `server81`。飞书和
 
 | 服务 | 81 容器内 Supervisor 实例 | RPC 端口 |
 | --- | --- | --- |
-| G2Work | `G2Work:G2Work_0` | 8883 |
-| G2Chis | `G2Chis:G2Chis_0` | 8890 |
-| G2Call | `G2Call:G2Call_0` | 8885 |
-| G2Plat | `G2Plat:G2Plat_0` | 8892 |
-| G2Jzxt | `G2Jzxt:G2Jzxt_0` | 8893 |
+| G2Work | `G2Work:G2Work_0` | 9883 |
+| G2Chis | `G2Chis:G2Chis_0` | 9890 |
+| G2Call | `G2Call:G2Call_0` | 9885 |
+| G2Plat | `G2Plat:G2Plat_0` | 9892 |
+| G2Jzxt | `G2Jzxt:G2Jzxt_0` | 9893 |
 
-Runner 需要已验证的 81 SSH 主机密钥，使用 `MAIN_SERVER_HOST`、`MAIN_SERVER_PORT`、`SSH_PASSWORD`。脚本将程序通过 SSH 传给 81，核对容器挂载、目标配置、SHA-256 和 ELF 架构后，在 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/beta` 原子替换单个程序。容器内对应 `/sync/site/G2CORE_FMCS_CN_0443/beta`。发布前先探测主服务的 8882 端口。脚本只重启目标实例，间隔 3 秒两次核对 PID、运行文件、监听端口和 gRPC 服务注册状态。容器内的 curl 通过 HTTP/2 请求未实现的 `/pb.G2Grpc/DeploymentProbe`，仅接受明确指出该服务已注册但方法不存在的响应，不调用业务方法。空闲期间无需保留主服务到子服务的 TCP 连接。若验证失败，会恢复旧程序并再次启动。临时目录随发布结束清理。`Conf`、`Docs`、`Page` 和授权文件原样保留。
+Runner 需要已验证的 81 SSH 主机密钥，使用 `MAIN_SERVER_HOST`、`MAIN_SERVER_PORT`、`SSH_PASSWORD`。脚本将程序通过 SSH 传给 81，核对容器挂载、目标配置、SHA-256 和 ELF 架构后，在 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/beta` 原子替换单个程序。容器内对应 `/sync/site/G2CORE_FMCS_CN_0443/beta`。发布前先探测主服务的 9882 端口。脚本只重启目标实例，间隔 3 秒两次核对 PID、运行文件、监听端口和 gRPC 服务注册状态。容器内的 curl 通过 HTTP/2 请求未实现的 `/pb.G2Grpc/DeploymentProbe`，仅接受明确指出该服务已注册但方法不存在的响应，不调用业务方法。空闲期间无需保留主服务到子服务的 TCP 连接。若验证失败，会恢复旧程序并再次启动。临时目录随发布结束清理。`Conf`、`Docs`、`Page` 和授权文件原样保留。
 
 81 的 `/home/dk/G2.yaml` 把 `/home/dk/supervisor` 只读挂载到 `nginx` 的 `/etc/supervisor/conf.d`，把 `/var/log/g2-supervisor` 挂载到 `/etc/supervisor/logs.d`。重建前应保留 `PH=G2CORE_FMCS_CN` 和对 `beta/Conf` 的启动检查，防止镜像执行首次安装。可用 `docker exec nginx supervisorctl status` 检查全部七个进程。
 

@@ -14,7 +14,7 @@ SYNC = Path("/storage/sync/ng")
 SITE = Path("site/G2CORE_FMCS_CN_0443/beta")
 ROOT = SYNC / SITE
 CONTAINER_ROOT = Path("/sync") / SITE
-PORTS = {"G2Work": 8883, "G2Call": 8885, "G2Chis": 8890, "G2Plat": 8892, "G2Jzxt": 8893}
+PORTS = {"G2Work": 9883, "G2Call": 9885, "G2Chis": 9890, "G2Plat": 9892, "G2Jzxt": 9893}
 
 
 def docker(*args, timeout=15):
@@ -41,8 +41,8 @@ def preflight(name):
     if not re.search(rf"(?m)^command\s*=\s*{re.escape(str(CONTAINER_ROOT / name))}(?:\s|$)", program):
         raise RuntimeError(f"Supervisor target is not the 81 beta executable for {name}")
     # Require a working probe and gateway before touching the installed binary.
-    if not grpc_registered(8882):
-        raise RuntimeError("Cannot verify G2 gRPC on 8882; deployment skipped")
+    if not grpc_registered(9882):
+        raise RuntimeError("Cannot verify G2 gRPC on 9882; deployment skipped")
     return binary
 
 
