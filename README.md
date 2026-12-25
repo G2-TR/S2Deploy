@@ -11,18 +11,20 @@
 
 上述入口调用 `deploy-work-frontend.yml` 或 `deploy-g2.yml`。手动运行时将 `deployment_id` 留空。飞书点击会填入此字段，GitHub 的运行标题为 `deploy-<deployment_id>`。同一目标的 Actions 串行运行。演示和 90 的发布路径与步骤保持不变。
 
+81 的 Work 前端和五个后端入口均发布到 `beta`。Nginx 对 `g2core.fmcs.cn` 的业务页面和 G1/G2 接口按 `$remote_addr` 精确分流，`183.36.246.119` 使用 `beta/Page` 和端口 8881，其他来源使用 `last/Page` 和端口 9881。`last/Page` 不存在时，对应请求返回 503。独立的 `/G2Demo` 代理保持原样。
+
 ### S2Work 前端
 
 三个入口共用 GitHub Actions Secrets `S2WORK_GIT_URL`（无凭据的克隆地址）和 `S2WORK_GIT_TOKEN`（建议只授予源码读取权限），用于读取 Gitea 的 `llx/S2Work`。令牌通过临时 `GIT_ASKPASS` 提供，不写入克隆地址。Actions 摘要记录实际构建的提交。源码拉取与飞书推送回调是独立配置。
 
 在 `llx/S2Work` 的 Webhook 设置中选择 Gitea、POST、JSON 和 Push events，回调到部署服务的 `/api/skytek/GiteaWebhook`，密钥与容器的 `GITEA_WEBHOOK_SECRET` 相同。服务校验请求体的 HMAC-SHA256 签名，仅接受该仓库的分支推送，忽略标签和删除分支事件。沿用 Work 前端群和模板，只有 master 上的卡片可以发起部署。
 
-只有 `build.yml` 启用 `server81`。81 站点根目录为 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last/Page`。打包和发布脚本使用 Python 3。
+只有 `build.yml` 启用 `server81`。81 站点根目录为 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/beta/Page`。打包和发布脚本使用 Python 3。
 
 - `Run/Work/` 整体发布到 `Page/Work/`，包含入口、脚本、样式、图片和根目录字体。发布前后检查入口引用的 JS、CSS 文件。
 - `Page/Cdn/` 只补缺失的公共依赖和 `Cdn/天锐81/` 下的模块配置。保留原有 `config.js`，缺失时停止发布。其他站点的配置、`common.js` 和检测到密码等字段的模块配置不进入部署包。
 - `Page/Run/Img/` 只补真实图片。源码缺少 `G1.png` 时使用演示站同名文件并核对 SHA-256。找不到可信副本且 81 也缺少该文件时停止发布。缺少的模块配置和 `G1000.png` 至 `G1099.png` 会在日志中告警，不生成占位文件。
-- 旧版 Work 保存在站点外的 `last/work81-*/previous`，同级 `added.txt` 记录本次补入的公共文件。发布校验失败时自动恢复旧版并移除本次新增文件。
+- 旧版 Work 保存在站点外的 `beta/work81-*/previous`，同级 `added.txt` 记录本次补入的公共文件。发布校验失败时自动恢复旧版并移除本次新增文件。
 
 ### 81 后端部署
 
@@ -34,15 +36,15 @@ WORK、CHIS、CALL、PLAT、JZXT 五个现有入口启用 `server81`。飞书和
 
 | 服务 | 81 容器内 Supervisor 实例 | RPC 端口 |
 | --- | --- | --- |
-| G2Work | `G2Work:G2Work_0` | 9883 |
-| G2Chis | `G2Chis:G2Chis_0` | 9890 |
-| G2Call | `G2Call:G2Call_0` | 9885 |
-| G2Plat | `G2Plat:G2Plat_0` | 9892 |
-| G2Jzxt | `G2Jzxt:G2Jzxt_0` | 9893 |
+| G2Work | `G2Work:G2Work_0` | 8883 |
+| G2Chis | `G2Chis:G2Chis_0` | 8890 |
+| G2Call | `G2Call:G2Call_0` | 8885 |
+| G2Plat | `G2Plat:G2Plat_0` | 8892 |
+| G2Jzxt | `G2Jzxt:G2Jzxt_0` | 8893 |
 
-Runner 需要已验证的 81 SSH 主机密钥，使用 `MAIN_SERVER_HOST`、`MAIN_SERVER_PORT`、`SSH_PASSWORD`。脚本将程序通过 SSH 传给 81，核对容器挂载、目标配置、SHA-256 和 ELF 架构后，在 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last` 原子替换单个程序。容器内对应 `/sync/site/G2CORE_FMCS_CN_0443/last`。发布前先探测主服务的 9882 端口。脚本只重启目标实例，间隔 3 秒两次核对 PID、运行文件、监听端口和 gRPC 服务注册状态。容器内的 curl 通过 HTTP/2 请求未实现的 `/pb.G2Grpc/DeploymentProbe`，仅接受明确指出该服务已注册但方法不存在的响应，不调用业务方法。空闲期间无需保留主服务到子服务的 TCP 连接。若验证失败，会恢复旧程序并再次启动。临时目录随发布结束清理。`Conf`、`Docs`、`Page` 和授权文件原样保留。
+Runner 需要已验证的 81 SSH 主机密钥，使用 `MAIN_SERVER_HOST`、`MAIN_SERVER_PORT`、`SSH_PASSWORD`。脚本将程序通过 SSH 传给 81，核对容器挂载、目标配置、SHA-256 和 ELF 架构后，在 `/storage/sync/ng/site/G2CORE_FMCS_CN_0443/beta` 原子替换单个程序。容器内对应 `/sync/site/G2CORE_FMCS_CN_0443/beta`。发布前先探测主服务的 8882 端口。脚本只重启目标实例，间隔 3 秒两次核对 PID、运行文件、监听端口和 gRPC 服务注册状态。容器内的 curl 通过 HTTP/2 请求未实现的 `/pb.G2Grpc/DeploymentProbe`，仅接受明确指出该服务已注册但方法不存在的响应，不调用业务方法。空闲期间无需保留主服务到子服务的 TCP 连接。若验证失败，会恢复旧程序并再次启动。临时目录随发布结束清理。`Conf`、`Docs`、`Page` 和授权文件原样保留。
 
-81 的 `/home/dk/G2.yaml` 把 `/home/dk/supervisor` 只读挂载到 `nginx` 的 `/etc/supervisor/conf.d`，把 `/var/log/g2-supervisor` 挂载到 `/etc/supervisor/logs.d`。重建前应保留 `PH=G2CORE_FMCS_CN` 和启动检查，防止镜像执行首次安装。可用 `docker exec nginx supervisorctl status` 检查全部七个进程。
+81 的 `/home/dk/G2.yaml` 把 `/home/dk/supervisor` 只读挂载到 `nginx` 的 `/etc/supervisor/conf.d`，把 `/var/log/g2-supervisor` 挂载到 `/etc/supervisor/logs.d`。重建前应保留 `PH=G2CORE_FMCS_CN` 和对 `beta/Conf` 的启动检查，防止镜像执行首次安装。可用 `docker exec nginx supervisorctl status` 检查全部七个进程。
 
 G2 主服务、G2Plan 不在这五个入口的发布范围内。TRNG、QWXT 继续沿用原有的宿主机发布逻辑。
 

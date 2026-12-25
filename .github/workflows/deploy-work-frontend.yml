@@ -166,7 +166,7 @@ jobs:
           echo "WORK81_BUNDLE=$bundle" >> "$GITHUB_ENV"
           python3 deployment/.github/scripts/package-work81.py source "$bundle"
 
-      - name: Publish and verify Work on 81
+      - name: Publish and verify Work on 81 beta
         if: inputs.server81 && !inputs.demo
         shell: bash
         env:
@@ -175,7 +175,7 @@ jobs:
           SSHPASS: ${{ secrets.SSH_PASSWORD }}
         run: |
           set -euo pipefail
-          root=/storage/sync/ng/site/G2CORE_FMCS_CN_0443/last
+          root=/storage/sync/ng/site/G2CORE_FMCS_CN_0443/beta
           target="root@$DEPLOY_HOST"
           remote=(sshpass -e ssh -p "$DEPLOY_PORT" "$target")
           package=$("${remote[@]}" 'mktemp /tmp/work81.XXXXXXXX')
